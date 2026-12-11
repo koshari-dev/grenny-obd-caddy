@@ -6,19 +6,21 @@ NimBLEClient* client = nullptr;
 NimBLERemoteCharacteristic* tx = nullptr;  // commands to adapter
 NimBLERemoteCharacteristic* rx = nullptr;  // replies from adapter
 volatile bool gotPrompt = false;
+String reply;
+bool quiet = false;
 
 void onReply(NimBLERemoteCharacteristic*, uint8_t* data, size_t len, bool) {
   for (size_t i = 0; i < len; i++) {
-    char c = data[i];
-    Serial.print(c == '\r' ? '\n' : c);
+    char c = data[i]; reply += c;
+    if (!quiet) Serial.print(c == '\r' ? '\n' : c);
     if (c == '>') gotPrompt = true;
   }
 }
 
 void sendCmd(String cmd, uint32_t timeoutMs = 5000) {
-  Serial.printf("\n>> %s\n", cmd.c_str());
+  if (!quiet) Serial.printf("\n>> %s\n", cmd.c_str());
   cmd += '\r';
-  gotPrompt = false;
+  gotPrompt = false; reply = "";
   tx->writeValue((const uint8_t*)cmd.c_str(), cmd.length(), !tx->canWriteNoResponse());
   uint32_t start = millis();
   while (!gotPrompt && millis() - start < timeoutMs) delay(10);
@@ -97,6 +99,8 @@ void loop() {
     String cmd = Serial.readStringUntil('\n');
     cmd.trim();
     if (cmd.equalsIgnoreCase("scan")) scanModules();
+    else if (cmd.equalsIgnoreCase("tpms")) tpmsRead();
+    else if (cmd.equalsIgnoreCase("dpf")) dpfMonitor();
     else if (cmd.length()) sendCmd(cmd, 10000);
   }
 }
