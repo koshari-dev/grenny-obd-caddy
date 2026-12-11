@@ -123,30 +123,70 @@ bool readDid(uint16_t did, uint8_t* out, int len) {
   return false;
 }
 
+bool sessionOpen() {
+  uint8_t b[24];
+  int n = replyBytes(b, 24);
+  for (int i = 0; i + 1 < n; i++)
+    if (b[i] == 0x50 && b[i + 1] == 0x03) return true;
+  return false;
+}
+
+String toHex(const uint8_t* d, int len) {
+  String s;
+  char h[3];
+  for (int i = 0; i < len; i++) {
+    snprintf(h, sizeof(h), "%02X", d[i]);
+    s += h;
+  }
+  return s;
+}
+
 void tpmsRead() {
   const char* wheel[] = {"Front left ", "Front right", "Rear left  ", "Rear right ", "Spare      "};
   selectModule("681", "601");
   sendCmd("3E00");         // tester present
   sendCmd("1003", 10000);  // extended diagnostic session
-  uint8_t id[18], pt[10];
-  bool haveId = readDid(0x08B4, id, 18);
-  bool havePt = readDid(0x081C, pt, 10);
+  bool session = sessionOpen();
+
+  uint8_t idA[18], idB[18], pt[10];
+  bool okA = false, okB = false, havePt = false;
+  if (session) {
+    okA = readDid(0x08B4, idA, 18);
+    delay(300);
+    okB = readDid(0x08B4, idB, 18);  // second read to confirm
+    havePt = readDid(0x081C, pt, 10);
+  }
   sendCmd("1001");         // back to default session
   restoreDefaults();
 
-  String hex;
-  for (int i = 0; haveId && i < 18; i++) {
-    char h[3];
-    snprintf(h, sizeof(h), "%02X", id[i]);
-    hex += h;
-  }
   Serial.println("\n===== TPMS =====");
+  if (!session) { Serial.println("NO RESULT: extended session did not open."); return; }
+  if (!okA || !okB) { Serial.println("NO RESULT: ID read failed."); return; }
+
+  String hexA = toHex(idA, 18);
+  Serial.printf("Raw: %s\n", hexA.c_str());
+
+  String ids[5];
+  bool problem = false;
+  String why;
   for (int w = 0; w < 5; w++) {
-    Serial.printf("%s  ID %s", wheel[w], haveId ? hex.substring(w * 7, w * 7 + 7).c_str() : "-------");
+    ids[w] = hexA.substring(w * 7, w * 7 + 7);
+    if (ids[w] == "0000000" || ids[w] == "FFFFFFF") { problem = true; why += " empty ID;"; }
+  }
+  for (int i = 0; i < 5; i++)
+    for (int j = i + 1; j < 5; j++)
+      if (ids[i] == ids[j]) { problem = true; why += " duplicate IDs;"; }
+  if (memcmp(idA, idB, 18) != 0) { problem = true; why += " two reads differ;"; }
+  if (hexA[35] != '0') why += " (padding nibble not 0);";
+
+  for (int w = 0; w < 5; w++) {
+    Serial.printf("%s  ID %s", wheel[w], ids[w].c_str());
     if (havePt && pt[w * 2] != 255) Serial.printf("  %d kPa", pt[w * 2] * 2);
     if (havePt && pt[w * 2 + 1] != 255) Serial.printf("  %d C", pt[w * 2 + 1] - 40);
     Serial.println();
   }
+  if (problem) Serial.printf("NOT VERIFIED:%s do not use these IDs.\n", why.c_str());
+  else Serial.printf("VERIFIED: two identical reads, five distinct IDs.%s\n", why.c_str());
 }
 
 bool connectAdapter() {
